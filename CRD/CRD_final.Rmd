@@ -1,0 +1,2034 @@
+---
+title: "CRD_analysis"
+author: "Nastja Shaboltas"
+date: ""
+output: html_document
+---
+
+### Load packages
+
+```{r echo=T, results='hide', warning=FALSE, message = FALSE}
+library(ggplot2)
+library(ggthemes) #to change colour themes in ggplot
+library(reshape2) #to convert from short to long format
+library(ggh4x)
+library(tidyverse)
+library(conflicted)
+library(dplyr)
+library(viridis)
+library(hrbrthemes)
+library(effsize) 
+library(car)
+library("ggpubr")
+library(psych)
+library(ltm)
+library(lme4)
+library(FSA)
+library(DescTools)
+library(broom)
+library(emmeans)
+library(rstatix)
+library(carData)
+library(RcmdrMisc)
+library(conover.test)
+library(data.table)
+library(vcd)
+library(forcats) #to re-level factors
+library(knitr)
+library(scales) #for percentages
+library(FactoMineR) #for correspondence analysis on transition matrix
+library(purrr)
+library(tidyr)
+library(multcomp)
+library(broom.mixed)
+library(flextable)
+library(officer)
+library(caret) #for checking colinearity
+library(corrplot)
+library(colorspace)
+```
+
+### Data loading and exploration
+#### Load data
+
+```{r echo=FALSE}
+Diaries_all_NEW <- read.csv("C:/Users/P317411/Documents/Diaries_all_NEW.csv")
+```
+
+```{r include=FALSE}
+str(Diaries_all_NEW)
+```
+#### Converting ID, stages, factors, DAY, language columns into factors
+
+```{r results='hide'}
+names <- c('ID','DEFINE','REFLECT','DOCUMENT', 'CONSTRAINTS', 'INSIGHT', 'AT', 'DT', 'CT', 'CHANCE', 'IMPLEMENT', 'FINALIZE', 'JUDGE', 'BREAK', 'SKILLS_PERSEVERE', "SKILLS_RIGOR", "SKILLS_PATIENCE", "SKILLS_PERFECTIONISM", "SKILLS_ENERGY", "SKILLS2_AMBIGUITY", "SKILLS2_OPTIMISM", "SKILLS2_OPENNESS", "SKILLS2_INTUITION", "SKILLS2_RISK", "COLLABORATION_TALK_OTHERS", "COLLABORATION_ASK_OPINION", "COLLABORATION_EXPRESS_IDEAS", "COLLABORATION_PERSUADE", "COLLABORATION_TEAMWORK", "EMOTIONS_SATISFACTION", "EMOTIONS_SURPRISE", "EMOTIONS_STRESS", "EMOTIONS_FRUSTRATION", "EMOTIONS_DISAPPOINTMENT", "DAY", "LANG")
+Diaries_all_NEW[,names] <- lapply(Diaries_all_NEW[,names] , factor)
+str(Diaries_all_NEW)
+```
+#### Rename the creative stages columns
+
+```{r}
+Diaries_all_NEW <- setnames(Diaries_all_NEW, old = c('DEFINE', 'REFLECT', 'DOCUMENT', 'CONSTRAINTS','INSIGHT', 'AT', 'DT', 'CT', 'CHANCE', 'IMPLEMENT', 'FINALIZE', 'JUDGE', 'BREAK'),  
+         new = c("Definition", "Reflection", "Documentation", "Constraints", "Insight", "Associative", "Divergent", "Convergent", "Chance", "Implementation", "Finalization", "Judgement", "Break"))
+```
+
+```{r echo=TRUE, results='hide'}
+glimpse(Diaries_all_NEW)
+```
+
+### Stages of the creative process
+
+#### Analysis of the frequency of the stages
+
+```{r}
+freq <- apply((Diaries_all_NEW[c("Definition", "Reflection", "Documentation", "Constraints", "Insight", "Associative", "Divergent", "Convergent", "Chance", "Implementation", "Finalization", "Judgement", "Break")]), 2, table)
+kable(freq)
+```
+
+#### Create a subset of data frame only with the stages, day, id, language
+
+```{r}
+new_vector <-  c("Definition", "Reflection", "Documentation", "Constraints", "Insight", "Associative", "Divergent", "Convergent", "Chance", "Implementation", "Finalization", "Judgement", "Break", 'DAY', 'ID', 'LANG')
+short_diaries <- Diaries_all_NEW[new_vector]
+```
+
+#### Create two subsets of short diaries for NL and CA
+
+```{r}
+short_diaries_NL <- subset(short_diaries, LANG == "NL")
+short_diaries_CA <- subset(short_diaries, LANG == "CA")
+```
+
+#### Transform short diaries to a long format for further analysis and plotting
+
+```{r}
+short_diaries_cols <- c("Definition", "Reflection", "Documentation", "Constraints", "Insight", "Associative", "Divergent", "Convergent", "Chance", "Implementation", "Finalization", "Judgement", "Break") # Specify the columns to pivot
+
+short_diaries_long <- short_diaries %>%
+  pivot_longer(
+    cols = all_of(short_diaries_cols),
+    names_to = "Stage",
+    values_to = "Outcome"
+  )
+head(short_diaries_long)
+```
+
+#### Calculating the means of marked stages for each participant (ID)
+```{r}
+df_stage_mean <- short_diaries_long %>%
+  mutate(Outcome = as.numeric(as.character(Outcome))) %>% 
+  group_by(ID, Stage) %>%
+  summarize(mean_selection = mean(Outcome), .groups = "drop")
+head(df_stage_mean)
+```
+
+#### Checking difference in means with linear mixed model
+
+##### Fitting a linear mixed model with a participant as a random effect
+```{r}
+lmer_model <- lmer(mean_selection ~ Stage + (1 | ID), data = df_stage_mean)
+summary(lmer_model)
+```
+##### Fitting a base model
+```{r}
+lmer_base_model <- lmer(mean_selection ~ 1 + (1 | ID), data = df_stage_mean)
+```
+
+##### Checking if there is a difference between the models
+
+```{r}
+anova(lmer_base_model, lmer_model, test = "ML")
+```
+```{r}
+# Get estimated marginal means for Stage
+em_stage <- emmeans(lmer_model, ~ Stage)
+
+# Pairwise comparisons with adjusted p-values
+pairs(em_stage, adjust = "tukey")
+```
+
+#### Exploring how many stages were marked by participants by day
+
+```{r}
+short_diaries_counts <- short_diaries_long %>%
+  mutate(Outcome = as.numeric(as.character(Outcome))) %>%
+  group_by(ID, DAY) %>%
+  summarize(stages_selected = sum(Outcome), .groups = "drop")
+head(short_diaries_counts)
+```
+
+#### Each stage by day and by participant
+
+```{r}
+test_ID <- short_diaries_long %>%
+ mutate(Outcome = as.numeric(as.character(Outcome)), Stage = as.factor(as.character(Stage))) %>%
+ group_by(ID, DAY, Stage) %>%
+ summarize(frequency = sum(Outcome), .groups = "drop")
+test_ID
+```
+
+##### Change the order of the stages in the column Stage using short_diaries_cols
+
+```{r}
+test_ID <- test_ID %>%
+  mutate(Stage = factor(Stage, levels = c("Definition", "Reflection", "Documentation", "Constraints", "Insight", "Associative", "Divergent", "Convergent", "Chance", "Implementation", "Finalization", "Judgement", "Break")))
+head(test_ID)
+```
+##### Change the labels for participants
+
+```{r}
+id_labels <- c("1" = "P1", "2" = "P2", "3" = "P3", "4" = "P4", "5" = "P5", "6" = "P6", "7" = "P7", "8" = "P8", "9"= "P9", "10"= "P10", "11" = "P11", "12"= "P12", "13"= "P13", "14"= "P14", "16" = "P15", "17" = "P16", "18"= "P17", "20"= "P18", "21"= "P19", "22"= "P20")
+```
+
+##### Creating a heatmap for each participant
+
+```{r}
+freq_ID_blue <- ggplot(test_ID, aes(x = DAY, y = Stage, fill = as.factor(frequency))) +
+  geom_tile(color = "white") +
+  scale_fill_manual(
+    values = c("0" = "white", "1" = "steelblue"),
+    name = "Marked"
+  ) +
+  scale_y_discrete(limits = rev(c("Definition", "Reflection", "Documentation", "Constraints", "Insight", "Associative", "Divergent", "Convergent", "Chance", "Implementation", "Finalization", "Judgement", "Break"))) +
+  facet_wrap(~ ID, ncol = 4, labeller = labeller(ID = id_labels)) +
+  theme_minimal() +
+  labs(x = "Day", y = "Stage", title = "Marked stages by each participant in the five days") +
+  theme(
+    plot.title = element_text(size = 11, face = "bold"),
+    strip.text = element_text(size = 9),
+    axis.text.x = element_text(size = 5.8, hjust = 1),
+    axis.text.y=element_text(size = 7.5),
+    panel.grid = element_blank()
+  )
+freq_ID_blue
+```
+
+##### Save the heatmap of the stages for each participant
+
+```{r}
+ggsave("freq_ID_blue.png", plot = freq_ID_blue, device ="png",
+       scale = 1,
+       width = 7,
+       height = 6,
+       units = c("in"),
+       bg = "white")
+```
+
+
+##### Plot mean number of marked stages by day
+
+```{r}
+summary_day <- short_diaries_counts %>% #calculate group mean and se
+  group_by(ID) %>%
+  summarize(
+    mean_stages = mean(stages_selected),
+    se = sd(stages_selected) / sqrt(n()),
+    .groups = "drop"
+  )
+summary_day
+```
+
+```{r}
+marked_stages_plot <- ggplot(summary_day, aes(x = ID, y = mean_stages, group = 1)) +
+  geom_line(color = "#2C7FB8", linewidth = 1.2) +                   # line connecting points
+  geom_point(color = "#2C7FB8", size = 2, shape = 21, fill = "white", stroke = 1.5) +  # hollow points
+  geom_errorbar(aes(ymin = mean_stages - se, ymax = mean_stages + se),
+                width = 0.1, color = "gray40", size = 0.7) +     # error bars
+  scale_y_continuous(limits = c(0, 13), breaks = 0:13) +
+  labs(x = "Participant", y = "Mean Number of Marked Stages") +
+  theme_minimal(base_size = 14) +
+  theme(
+    axis.title = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 0, hjust = 0.5),  # no rotation
+    panel.grid.minor = element_blank()
+  )
+marked_stages_plot
+```
+
+#### Plotting total frequencies of the marked stages
+
+##### Creating a subset of short_diaries without ID and LANG column for frequency plotting
+
+```{r}
+short_diaries_new <- short_diaries[, - c(15, 16)]
+head(short_diaries_new)
+```
+##### Transform to a long format
+
+```{r}
+short_diaries_new_long <- melt(short_diaries_new, id.vars="DAY")
+head(short_diaries_new_long)
+```
+##### Create a frequency table with total frequencies in a long format
+
+```{r}
+conflicts_prefer(rstatix::filter)
+total_frequencies <- short_diaries_new_long %>%
+  group_by(variable, value = as.factor(value)) %>%
+  summarise(count = n()) %>%
+  filter(value == "1")
+head(total_frequencies)
+```
+##### Plotting total frequencies
+
+```{r}
+freq_plot <- ggplot(total_frequencies, aes(x = variable, y = count, fill = count)) +
+  geom_bar(stat = "identity", position = position_dodge(width = 0.8), width = 0.7) +
+  scale_y_continuous(breaks=seq(0,100,10), limits = c(0, 100)) +
+  scale_fill_gradient(low = '#ADD8E6', high = '#0F52BA') +
+  geom_hline(yintercept = 50, color = "black", linetype = "dashed", size = 0.4) +
+  geom_text(aes(label=count), color = "black", size= 3.4, vjust=-0.75) +
+  labs(x = "Stages", y = "Frequency") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 35, hjust = 1, size = 9.5),
+    axis.text.y=element_text(size = 8.5),
+    legend.position = "none",
+    text = element_text(size=18),
+    panel.grid.major.x = element_blank(), axis.title.x = element_blank(), axis.title.y = element_blank()
+  )
+freq_plot
+```
+
+##### Save the frequency bar plot
+
+```{r}
+ggsave("freq_plot_new.png", plot = freq_plot, device ="png",
+       scale = 1,
+       width = 7.5,
+       height = 4.5,
+       units = c("in"),
+       bg = "white")
+```
+
+
+##### Plotting the means for all the stages
+
+```{r}
+conflicts_prefer(rstatix::filter) #Create a MEAN table with total means in a long format
+total_MEAN <- short_diaries_new_long %>%
+  group_by(variable, value = as.factor(value)) %>%
+  summarise(count = n(), mean = count/100) %>%
+  filter(value == "1")
+head(total_MEAN)
+```
+
+```{r}
+ALLmeans_plot <- ggplot(total_MEAN, aes(x = variable, y = mean, fill = mean)) +
+  geom_bar(stat = "identity", position = position_dodge(width = 0.8), width = 0.7) +
+  scale_y_continuous(breaks=seq(0,1,0.25), limits = c(0, 1)) +
+  scale_fill_gradient(low = '#ADD8E6', high = '#0F52BA') +
+  labs(x = "Stages", y = "Mean number of observations") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 50, hjust = 1, size = 9),
+    axis.text.y=element_text(size = 8.5),
+    legend.position = "none",
+    text = element_text(size=18),
+    panel.grid.major.x = element_blank(), axis.title.x = element_blank(), axis.title.y = element_blank()
+  )
+ALLmeans_plot
+```
+
+### Creative process by DAY (dynamics)
+
+#### Create a frequency table by day in a long format
+```{r}
+conflicts_prefer(rstatix::filter)
+test_frequencies <- short_diaries_new_long %>%
+  group_by(variable, value = as.factor(value), DAY) %>%
+  summarise(count = n()) %>%
+  filter(value == "1")
+head(test_frequencies)
+```
+#### Creating a barplot with frequencies for each stage by DAY
+```{r}
+ggplot(test_frequencies, aes(x = variable, y = count, fill = DAY)) +
+  geom_bar(stat = "identity", position = position_dodge(width = 0.8), width = 0.7) +
+  scale_y_continuous(breaks=seq(0,20,5)) +
+  scale_fill_manual(
+    values = c("#08519C", "#3182BD", "#6BAED6", "#9ECAE1", "#C6DBEF"),   
+    name = "Day"
+  ) +
+  labs(title = "Frequency of Stage Selection per Day",
+       x = "Stages", y = "Frequency") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    legend.position = "top",
+    panel.grid.major.x = element_blank(), axis.title.x = element_blank(), axis.title.y = element_blank()
+  )
+```
+
+#### Exploring mean number of observations of the stages by DAY
+
+##### Creating a table with mean observations of all stages for ALL participants by day
+
+```{r}
+means_merged <- short_diaries %>%
+  group_by(DAY) %>%
+  summarise(Definition=mean(as.numeric(Definition == "1")),
+            Reflection=mean(as.numeric(Reflection == "1")),
+            Documentation=mean(as.numeric(Documentation == "1")),
+            Constraints=mean(as.numeric(Constraints == "1")),
+            Insight=mean(as.numeric(Insight == "1")),
+            Associative=mean(as.numeric(Associative == "1")),
+            Divergent=mean(as.numeric(Divergent == "1")),
+            Convergent=mean(as.numeric(Convergent == "1")),
+            Chance=mean(as.numeric(Chance == "1")),
+            Implementation=mean(as.numeric(Implementation == "1")),
+            Finalization=mean(as.numeric(Finalization == "1")),
+            Judgement=mean(as.numeric(Judgement == "1")),
+            Break=mean(as.numeric(Break == "1")))
+kable(means_merged)
+```
+
+##### Plotting means of the observations of each stage per day for all the participants
+
+```{r}
+means_merged_long <- melt(means_merged, id.vars="DAY") #long format
+head(means_merged_long)
+```
+
+```{r}
+percentages_long <- means_merged_long %>% #convert means to percentages
+  mutate(Percentage = value*100)
+head(percentages_long)
+```
+
+##### Creating a heatmap for percentages of participants marking each stage by day
+
+```{r}
+heatmap_day <- ggplot(percentages_long, aes(y = variable, x = DAY, fill = Percentage)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(
+    low = "white", 
+    high = "darkblue",
+    breaks = c(0, 20, 40, 60, 80, 100),   
+    limits = c(0, 100)   
+  ) +
+  scale_y_discrete(limits=rev) +
+  labs(x = "Days", fill = "Percentage (%)") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 0, hjust = 1), text = element_text(size=14), axis.title.y = element_blank(), legend.text = element_text(size = 11), legend.title = element_blank(), legend.direction = "horizontal")
+heatmap_day
+```
+
+##### Creating faceted barplots for each stage by DAY
+
+```{r}
+means_day_plot <- means_merged_long %>%
+ggplot(aes(DAY,value, colour = variable, group = variable)) +
+  geom_line() +
+  scale_fill_hue(c = 30) +
+  scale_y_continuous(limits=c(0, 1), breaks=seq(0,1,0.25)) +
+  theme(axis.title.y = element_blank(), axis.title.x = element_blank(), legend.position = "none") +
+  facet_wrap(~ variable, scales = "free")
+means_day_plot
+```
+
+### Analyzing and plotting by PARTICIPANT
+
+#### Creating a table with mean observations of ALL stages grouped by participant
+```{r}
+means_merged_p <- 
+  short_diaries %>%
+  group_by(ID) %>%
+  summarise(Definition=mean(as.numeric(Definition == "1")),
+            Reflection=mean(as.numeric(Reflection == "1")),
+            Documentation=mean(as.numeric(Documentation == "1")),
+            Constraints=mean(as.numeric(Constraints == "1")),
+            Insight=mean(as.numeric(Insight == "1")),
+            Associative=mean(as.numeric(Associative == "1")),
+            Divergent=mean(as.numeric(Divergent == "1")),
+            Convergent=mean(as.numeric(Convergent == "1")),
+            Chance=mean(as.numeric(Chance == "1")),
+            Implementation=mean(as.numeric(Implementation == "1")),
+            Finalization=mean(as.numeric(Finalization == "1")),
+            Judgement=mean(as.numeric(Judgement == "1")),
+            Break=mean(as.numeric(Break == "1")))
+kable(means_merged_p)
+```
+
+#### Plotting the means by participant
+
+```{r}
+means_merged_p_long <- melt(means_merged_p, id.vars="ID") # to long format
+```
+
+#### Creating faceted barplots for the means of each stage by participant
+```{r}
+means_participant_plot <- means_merged_p_long %>%
+ggplot(aes(ID,value, fill=variable)) +
+  geom_bar(stat = "identity") +
+  scale_fill_hue(c = 30) +
+  scale_y_continuous(limits=c(0, 1), breaks=seq(0,1,0.25)) +
+  theme(axis.title.y = element_blank(), axis.title.x = element_blank(), axis.text = element_text(size = 5),legend.position = "none") +
+  labs(title="Mean number of observations of each stage by the participant") +
+  facet_wrap(~ variable, scales = "free")
+means_participant_plot
+```
+
+### Analyzing transitions
+
+#### Creating a transition matrix for all the participants
+
+##### Define Stages
+```{r}
+stages <- c('Definition', 'Reflection', 'Documentation','Constraints','Insight', 'Associative', 'Divergent', 'Convergent', 'Chance', 'Implementation', 'Finalization', 'Judgement', 'Break')
+```
+
+##### Initialize an empty transition matrix
+
+```{r}
+transition_matrix <- matrix(0, nrow = length(stages), ncol = length(stages))
+rownames(transition_matrix) <- stages
+colnames(transition_matrix) <- stages
+```
+
+##### Calculate Transition Matrix
+
+##### The following loop processes data to calculate transitions from one day to the next
+
+```{r}
+for (day in 1:4) {
+  current_day_data <- short_diaries[short_diaries$DAY == day, ]
+  next_day_data <- short_diaries[short_diaries$DAY == (day + 1), ]
+  for (participant in unique(short_diaries$ID)) {
+    current_day_participant <- current_day_data[current_day_data$ID == participant, ]
+    next_day_participant <- next_day_data[next_day_data$ID == participant, ]
+    if (nrow(current_day_participant) > 0 && nrow(next_day_participant) > 0) {
+      for (start_stage in stages) {
+        if (current_day_participant[[start_stage]] == 1) {
+          for (end_stage in stages) {
+            if (next_day_participant[[end_stage]] == 1) {
+              transition_matrix[start_stage, end_stage] <- 
+                transition_matrix[start_stage, end_stage] + 1
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+##### Convert Transition Matrix to Data Frame
+
+```{r}
+transition_df <- as.data.frame(transition_matrix)
+kable(transition_df)
+```
+
+##### Adding a column with total number of transitions
+
+```{r}
+transitions_total <- transition_df %>%
+  mutate(Total = rowSums(.))
+head(transitions_total)
+```
+
+#### Correspondence analysis based on transition matrix for ALL paticipants
+
+```{r}
+ca_analysis <- CA(transition_df)
+summary(ca_analysis)
+```
+
+#### Testing significance of the variability of marking stages dependent on the DAY
+
+#### Running Cochran's q test for a binary dependent variable (compare the difference in proportion of ticking the stages between days)
+
+```{r}
+cochran_qtest(Diaries_all_NEW, Definition ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Reflection ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Documentation ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Insight ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Constraints ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Associative ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Divergent ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Convergent ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Chance ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Implementation ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Finalization ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Judgement ~ DAY|ID)
+cochran_qtest(Diaries_all_NEW, Break ~ DAY|ID)
+```
+
+####Pairwise comparisons for the significant stages between the days
+
+```{r}
+pairwise_mcnemar_test(Diaries_all_NEW, Definition ~ DAY|ID)
+pairwise_mcnemar_test(Diaries_all_NEW, Documentation ~ DAY|ID)
+pairwise_mcnemar_test(Diaries_all_NEW, Finalization ~ DAY|ID)
+pairwise_mcnemar_test(Diaries_all_NEW, Judgement ~ DAY|ID)
+```
+
+### Analysis of MULTIVARIATE factors
+
+#### Creating a frequency table for the factors
+
+```{r echo=TRUE, results='hide'}
+freq_emotions <- apply((Diaries_all_NEW[c('SKILLS_PERSEVERE', 'SKILLS_RIGOR', 'SKILLS_PATIENCE','SKILLS_PERFECTIONISM','SKILLS_ENERGY', 'SKILLS2_AMBIGUITY', 'SKILLS2_OPTIMISM', 'SKILLS2_OPENNESS', 'SKILLS2_INTUITION', 'SKILLS2_RISK', 'COLLABORATION_TALK_OTHERS', 'COLLABORATION_ASK_OPINION', 'COLLABORATION_EXPRESS_IDEAS', 'COLLABORATION_PERSUADE', 'COLLABORATION_TEAMWORK', 'EMOTIONS_SATISFACTION', 'EMOTIONS_SURPRISE', 'EMOTIONS_STRESS', 'EMOTIONS_FRUSTRATION', 'EMOTIONS_DISAPPOINTMENT')]), 2, table)
+freq_emotions
+```
+
+#### Create a subset of data frame with all the stages, factors, day, id
+
+```{r results='hide'}
+new_vector_emotions <-  c('Definition', 'Reflection', 'Documentation','Constraints','Insight', 'Associative', 'Divergent', 'Convergent', 'Chance', 'Implementation', 'Finalization', 'Judgement', 'Break', 'SKILLS_PERSEVERE', 'SKILLS_RIGOR', 'SKILLS_PATIENCE','SKILLS_PERFECTIONISM','SKILLS_ENERGY', 'SKILLS2_AMBIGUITY', 'SKILLS2_OPTIMISM', 'SKILLS2_OPENNESS', 'SKILLS2_INTUITION', 'SKILLS2_RISK', 'COLLABORATION_TALK_OTHERS', 'COLLABORATION_ASK_OPINION', 'COLLABORATION_EXPRESS_IDEAS', 'COLLABORATION_PERSUADE', 'COLLABORATION_TEAMWORK', 'EMOTIONS_SATISFACTION', 'EMOTIONS_SURPRISE', 'EMOTIONS_STRESS', 'EMOTIONS_FRUSTRATION', 'EMOTIONS_DISAPPOINTMENT', 'DAY', 'ID')
+diaries_stages_emotions <- Diaries_all_NEW[new_vector_emotions]
+glimpse(diaries_stages_emotions)
+```
+
+#### Creating a table with mean values of factors for ALL participants grouped by day
+
+```{r}
+means_merged_emotions <- diaries_stages_emotions %>%
+  group_by(DAY) %>%
+  summarise(Perseverance=mean(as.numeric(SKILLS_PERSEVERE)),
+            Rigor=mean(as.numeric(SKILLS_RIGOR)),
+            Patience=mean(as.numeric(SKILLS_PATIENCE)),
+            Perfectionism=mean(as.numeric(SKILLS_PERFECTIONISM)),
+            Energy=mean(as.numeric(SKILLS_ENERGY)),
+            Ambiguity=mean(as.numeric(SKILLS2_AMBIGUITY)),
+            Optimism=mean(as.numeric(SKILLS2_OPTIMISM)),
+            Openness=mean(as.numeric(SKILLS2_OPTIMISM)),
+            Intuition=mean(as.numeric(SKILLS2_INTUITION)),
+            Risk=mean(as.numeric(SKILLS2_RISK)),
+            Talk=mean(as.numeric(COLLABORATION_TALK_OTHERS)),
+            Ask=mean(as.numeric(COLLABORATION_ASK_OPINION)),
+            Express=mean(as.numeric(COLLABORATION_EXPRESS_IDEAS)),
+            Persuade=mean(as.numeric(COLLABORATION_PERSUADE)),
+            Team=mean(as.numeric(COLLABORATION_TEAMWORK)),
+            Satisfaction=mean(as.numeric(EMOTIONS_SATISFACTION)),
+            Surprise=mean(as.numeric(EMOTIONS_SURPRISE)),
+            Stress=mean(as.numeric(EMOTIONS_STRESS)),
+            Frustration=mean(as.numeric(EMOTIONS_FRUSTRATION)),
+            Disappointment=mean(as.numeric(EMOTIONS_DISAPPOINTMENT)))
+means_merged_emotions
+```
+
+```{r}
+means_merged_emotions_long <- reshape2::melt(means_merged_emotions, id.vars="DAY") #transforming to a long format 
+```
+
+#### Creating a subset for cognitive factors
+
+```{r}
+means_merged_cognitive <- diaries_stages_emotions %>%
+  group_by(DAY) %>%
+  summarise(Perseverance=mean(as.numeric(SKILLS_PERSEVERE)),
+            Rigor=mean(as.numeric(SKILLS_RIGOR)),
+            Patience=mean(as.numeric(SKILLS_PATIENCE)),
+            Perfectionism=mean(as.numeric(SKILLS_PERFECTIONISM)),
+            Energy=mean(as.numeric(SKILLS_ENERGY)))
+means_merged_cognitive
+```
+
+```{r}
+means_merged_cognitive_long <- reshape2::melt(means_merged_cognitive, id.vars="DAY") #transforming to a long format for plotting
+```
+
+##### Creating a plot with means of cognitive factors by DAY
+
+```{r}
+cognitive_plot <- ggplot(means_merged_cognitive_long, aes(x = DAY, y = value, group = variable)) +
+  geom_line() +
+  scale_fill_hue(c = 30) +
+  scale_y_continuous(limits=c(1, 5), breaks=seq(1,5,1)) +
+  geom_point(color = "darkblue", size = 1.5) +
+  facet_wrap(~ variable, nrow = 1) +  # Facet in one row
+  coord_fixed(ratio = 0.8) +
+  labs(
+    x = "Day",
+    y = "Mean Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5),
+    axis.text.x = element_text(hjust = 1)
+  )
+cognitive_plot
+```
+
+##### Save the cognitive plot
+
+```{r}
+ggsave("cognitive.png", plot = cognitive_plot, device ="png",
+       scale = 1,
+       width = 7.5,
+       height = 2,
+       units = c("in"),
+       bg = "white")
+```
+
+#### Creating a subset for conative factors
+
+```{r}
+means_merged_conative <- diaries_stages_emotions %>%
+  group_by(DAY) %>%
+  summarise(Ambiguity=mean(as.numeric(SKILLS2_AMBIGUITY)),
+            Optimism=mean(as.numeric(SKILLS2_OPTIMISM)),
+            Openness=mean(as.numeric(SKILLS2_OPTIMISM)),
+            Intuition=mean(as.numeric(SKILLS2_INTUITION)),
+            Risk=mean(as.numeric(SKILLS2_RISK)))
+means_merged_conative
+```
+
+```{r}
+means_merged_conative_long <- reshape2::melt(means_merged_conative, id.vars="DAY") #transforming to a long format for plotting
+```
+
+##### Creating a plot with means of cognitive factors by DAY
+
+```{r}
+conative_plot <- ggplot(means_merged_conative_long, aes(x = DAY, y = value, group = variable)) +
+  geom_line() +
+  scale_fill_hue(c = 30) +
+  scale_y_continuous(limits=c(1, 5), breaks=seq(1,5,1)) +
+  geom_point(color = "darkblue", size = 1.5) +
+  facet_wrap(~ variable, nrow = 1) +  # Facet in one row
+  coord_fixed(ratio = 0.8) +
+  labs(
+    x = "Day",
+    y = "Mean Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5),
+    axis.text.x = element_text(hjust = 1)
+  )
+conative_plot
+```
+
+##### Save the conative plot
+
+```{r}
+ggsave("conative.png", plot = conative_plot, device ="png",
+       scale = 1,
+       width = 7.5,
+       height = 2,
+       units = c("in"),
+       bg = "white")
+```
+
+#### Creating a subset for environmental factors
+
+```{r}
+means_merged_env <- diaries_stages_emotions %>%
+  group_by(DAY) %>%
+  summarise(Talk=mean(as.numeric(COLLABORATION_TALK_OTHERS)),
+            Ask=mean(as.numeric(COLLABORATION_ASK_OPINION)),
+            Express=mean(as.numeric(COLLABORATION_EXPRESS_IDEAS)),
+            Persuade=mean(as.numeric(COLLABORATION_PERSUADE)),
+            Team=mean(as.numeric(COLLABORATION_TEAMWORK)))
+means_merged_env
+```
+
+```{r}
+means_merged_env_long <- reshape2::melt(means_merged_env, id.vars="DAY") #transforming to a long format for plotting
+```
+
+##### Creating a plot with means of environmental factors by DAY
+
+```{r}
+env_plot <- ggplot(means_merged_env_long, aes(x = DAY, y = value, group = variable)) +
+  geom_line() +
+  scale_fill_hue(c = 30) +
+  scale_y_continuous(limits=c(1, 5), breaks=seq(1,5,1)) +
+  geom_point(color = "darkblue", size = 1.5) +
+  facet_wrap(~ variable, nrow = 1) +  # Facet in one row
+  coord_fixed(ratio = 0.8) +
+  labs(
+    x = "Day",
+    y = "Mean Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5),
+    axis.text.x = element_text(hjust = 1)
+  )
+env_plot
+```
+
+##### Save the environmental plot
+
+```{r}
+ggsave("env.png", plot = env_plot, device ="png",
+       scale = 1,
+       width = 7.5,
+       height = 2,
+       units = c("in"),
+       bg = "white")
+```
+
+#### Creating a subset for emotional factors
+
+```{r}
+means_merged_emot <- diaries_stages_emotions %>%
+  group_by(DAY) %>%
+  summarise(Satisfaction=mean(as.numeric(EMOTIONS_SATISFACTION)),
+            Surprise=mean(as.numeric(EMOTIONS_SURPRISE)),
+            Stress=mean(as.numeric(EMOTIONS_STRESS)),
+            Frustration=mean(as.numeric(EMOTIONS_FRUSTRATION)),
+            Disappointment=mean(as.numeric(EMOTIONS_DISAPPOINTMENT)))
+means_merged_emot
+```
+
+```{r}
+means_merged_emot_long <- reshape2::melt(means_merged_emot, id.vars="DAY") #transforming to a long format for plotting
+```
+
+##### Creating a plot with means of cognitive factors by DAY
+
+```{r}
+emot_plot <- ggplot(means_merged_emot_long, aes(x = DAY, y = value, group = variable)) +
+  geom_line() +
+  scale_fill_hue(c = 30) +
+  scale_y_continuous(limits=c(1, 5), breaks=seq(1,5,1)) +
+  geom_point(color = "darkblue", size = 1.5) +
+  facet_wrap(~ variable, nrow = 1) +  # Facet in one row
+  coord_fixed(ratio = 0.8) +
+  labs(
+    x = "Day",
+    y = "Mean Score"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5),
+    axis.text.x = element_text(hjust = 1)
+  )
+emot_plot
+```
+
+##### Save the environmental plot
+
+```{r}
+ggsave("emot.png", plot = emot_plot, device ="png",
+       scale = 1,
+       width = 7.5,
+       height = 2,
+       units = c("in"),
+       bg = "white")
+```
+
+## Modeling relationship between factors and creative stages with linear mixed-effects models
+
+#### Converting diaries_stages_emotions into numeric
+
+```{r}
+#into character
+diaries_stages_emotions_character <- data.frame(sapply(diaries_stages_emotions, as.character))
+```
+
+```{r}
+#into numeric
+diaries_stages_emotions_numeric <- data.frame(sapply(diaries_stages_emotions_character, as.numeric))
+```
+
+### Exploring correlation between the factors with a correlation matrix (without environmental factors)
+
+```{r}
+# Select the relevant variables (as they appear in the model)
+cor_vars <- diaries_stages_emotions_numeric[, c(
+  "SKILLS_PERSEVERE", "SKILLS_RIGOR", "SKILLS_PATIENCE", "SKILLS_PERFECTIONISM", "SKILLS_ENERGY",
+  "SKILLS2_AMBIGUITY", "SKILLS2_OPTIMISM", "SKILLS2_OPENNESS", "SKILLS2_INTUITION",
+  "SKILLS2_RISK", "EMOTIONS_SATISFACTION", "EMOTIONS_SURPRISE", "EMOTIONS_STRESS", "EMOTIONS_FRUSTRATION", "EMOTIONS_DISAPPOINTMENT"
+)]
+
+# Optional: rename columns for cleaner matrix labels (no spaces)
+colnames(cor_vars) <- make.names(colnames(cor_vars))
+
+# Compute the correlation matrix
+cor_matrix <- cor(cor_vars, use = "pairwise.complete.obs", method = "spearman")
+
+# Print the matrix
+print(round(cor_matrix, 2))
+```
+
+#### Combining highly correlated factors in each group for modeling
+
+```{r}
+# Combine Perseverance and Rigor into Discipline
+diaries_stages_emotions_numeric$Discipline <- rowMeans(
+  diaries_stages_emotions_numeric[, c("SKILLS_PERSEVERE", "SKILLS_RIGOR")], na.rm = TRUE
+)
+```
+
+##### Combine Openness, Optimism, and Intuition into PositiveAttitude
+
+```{r}
+diaries_stages_emotions_numeric$PositiveAttitude <- rowMeans(
+  diaries_stages_emotions_numeric[, c("SKILLS2_OPENNESS", "SKILLS2_OPTIMISM", "SKILLS2_INTUITION")], na.rm = TRUE
+)
+```
+
+##### Combine Frustration, Stress, and Disappointment into NegativeEmotion
+
+```{r}
+diaries_stages_emotions_numeric$NegativeEmotion <- rowMeans(
+  diaries_stages_emotions_numeric[, c("EMOTIONS_STRESS", "EMOTIONS_FRUSTRATION", "EMOTIONS_DISAPPOINTMENT")], na.rm = TRUE
+)
+```
+
+### Definition of the problem
+
+#### Fitting a model (failed to converge)
+
+```{r}
+mixed_definition <- glmer(
+  Definition ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+#### without DAY
+
+```{r} 
+mixed_definition <- glmer(
+  Definition ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_definition)
+```
+
+#### Checking assumptions
+
+##### Load packages
+
+```{r echo=T, results='hide', warning=FALSE, message = FALSE}
+library(DHARMa)
+library(performance)
+library(see)
+```
+
+#### Simulate residuals
+```{r}
+simres <- simulateResiduals(fittedModel = mixed_definition, n = 1000)
+```
+
+#### Plot DHARMa residual diagnostics 
+```{r}
+plot(simres)  # Residual distribution, outliers, fitted vs residuals
+```
+
+#### Overdispersion test
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Overdispersion test ---\n")
+testDispersion(simres)
+```
+
+#### Uniformity (model fit) test
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Uniformity test (should be non-significant) ---\n")
+testUniformity(simres)
+```
+
+#### Outlier test
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Outlier test ---\n")
+testOutliers(simres)
+```
+
+#### Linearity of logit for main continuous predictors
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Linearity check ---\n")
+plotResiduals(simres, diaries_stages_emotions_numeric$PositiveAttitude, main = "Positive Attitude")
+plotResiduals(simres, diaries_stages_emotions_numeric$EMOTIONS_SATISFACTION, main = "Satisfaction")
+plotResiduals(simres, diaries_stages_emotions_numeric$EMOTIONS_SURPRISE, main = "Surprise")
+```
+
+#### Multicollinearity check 
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Multicollinearity check (VIF) ---\n")
+check_collinearity(mixed_definition)
+```
+
+#### Check for singular fit (random effects structure)
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Random effects / singular fit check ---\n")
+check_singularity(mixed_definition)
+```
+
+### Definition of the problem
+
+#### Fitting a model for Reflection (failed to converge even without DAY)
+
+```{r}
+mixed_reflection <- glmer(
+  Reflection ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+#### without energy (failed to converge)
+```{r}
+mixed_reflection <- glmer(
+  Reflection ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+#### without tolerance for ambiguity (failed)
+```{r}
+mixed_reflection <- glmer(
+  Reflection ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+### without risk-taking (converged! but nothing significant)
+```{r}
+mixed_reflection <- glmer(
+  Reflection ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_reflection)
+```
+
+### Documentation
+
+#### Fitting a model for Documentation failed
+
+```{r}
+mixed_documentation <- glmer(
+  Documentation ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Documentation (- DAY) failed 
+
+```{r}
+mixed_documentation <- glmer(
+  Documentation ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Documentation (- DAY - Energy) failed 
+
+```{r}
+mixed_documentation <- glmer(
+  Documentation ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Documentation (- DAY - Energy - ambiguity) failed 
+
+```{r}
+mixed_documentation <- glmer(
+  Documentation ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM +
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Documentation (- DAY - Energy - ambiguity - risk-taking) failed
+
+```{r}
+mixed_documentation <- glmer(
+  Documentation ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM +
+    PositiveAttitude + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Documentation (- DAY - Energy - ambiguity - risk-taking - patience) CONVERGED!
+
+```{r}
+mixed_documentation <- glmer(
+  Documentation ~ Discipline + SKILLS_PERFECTIONISM + PositiveAttitude + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_documentation)
+```
+
+### Checking assumptions for Documentation model
+
+#### Simulate residuals
+```{r}
+simres <- simulateResiduals(fittedModel = mixed_documentation, n = 1000)
+```
+
+#### Plot DHARMa residual diagnostics
+```{r}
+plot(simres)  # Residual distribution, outliers, fitted vs residuals
+```
+
+#### Overdispersion test
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Overdispersion test ---\n")
+testDispersion(simres)
+```
+
+# --- Uniformity (model fit) test ---
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Uniformity test (should be non-significant) ---\n")
+testUniformity(simres)
+```
+
+# --- Outlier test ---
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Outlier test ---\n")
+testOutliers(simres)
+```
+
+#### Linearity of logit for main continuous predictors
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Linearity check ---\n")
+plotResiduals(simres, diaries_stages_emotions_numeric$PositiveAttitude, main = "Positive Attitude")
+plotResiduals(simres, diaries_stages_emotions_numeric$Satisfaction, main = "Satisfaction")
+plotResiduals(simres, diaries_stages_emotions_numeric$Surprise, main = "Surprise")
+```
+
+#### Multicollinearity check
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Multicollinearity check (VIF) ---\n")
+check_collinearity(mixed_documentation)
+```
+
+#### Check for singular fit (random effects structure)
+```{r results='hide', warning=FALSE, message = FALSE}
+cat("\n--- Random effects / singular fit check ---\n")
+check_singularity(mixed_documentation)
+```
+
+### Consideration of constraints
+
+#### Fitting a model for Constraints (failed)
+
+```{r}
+mixed_constraints <- glmer(
+  Constraints ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Constraints (-DAY)(failed)
+
+```{r}
+mixed_constraints <- glmer(
+  Constraints ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Constraints (-DAY -energy)(failed)
+
+```{r}
+mixed_constraints <- glmer(
+  Constraints ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM +  
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Constraints (-DAY -energy - ambiguity)(failed)
+
+```{r}
+mixed_constraints <- glmer(
+  Constraints ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Constraints (-DAY -energy - ambiguity -risk)(failed)
+
+```{r}
+mixed_constraints <- glmer(
+  Constraints ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    PositiveAttitude + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Constraints (-DAY -energy - ambiguity -risk -patience)(CONVERGED)
+
+```{r}
+mixed_constraints <- glmer(
+  Constraints ~ Discipline + SKILLS_PERFECTIONISM + PositiveAttitude +  
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_constraints)
+```
+
+### Checking assumptions for Constraints model
+
+#### Simulate residuals
+```{r}
+simres <- simulateResiduals(fittedModel = mixed_constraints, n = 1000)
+```
+
+#### Plot DHARMa residual diagnostics 
+```{r}
+plot(simres)  # Residual distribution, outliers, fitted vs residuals
+```
+
+#### Overdispersion test 
+```{r}
+cat("\n--- Overdispersion test ---\n")
+testDispersion(simres)
+```
+
+#### Uniformity (model fit) test
+```{r}
+cat("\n--- Uniformity test (should be non-significant) ---\n")
+testUniformity(simres)
+```
+
+#### Outlier test
+```{r}
+cat("\n--- Outlier test ---\n")
+testOutliers(simres)
+```
+
+#### Linearity of logit for main continuous predictors
+```{r}
+cat("\n--- Linearity check ---\n")
+plotResiduals(simres, diaries_stages_emotions_numeric$PositiveAttitude, main = "Positive Attitude")
+plotResiduals(simres, diaries_stages_emotions_numeric$Satisfaction, main = "Satisfaction")
+plotResiduals(simres, diaries_stages_emotions_numeric$Surprise, main = "Surprise")
+```
+
+#### Multicollinearity check 
+```{r}
+cat("\n--- Multicollinearity check (VIF) ---\n")
+check_collinearity(mixed_constraints)
+```
+
+#### Check for singular fit (random effects structure)
+```{r}
+cat("\n--- Random effects / singular fit check ---\n")
+check_singularity(mixed_constraints)
+```
+
+### Insight
+
+#### Fitting a model for Insight (failed)
+
+```{r}
+mixed_insights <- glmer(
+  Insight ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Insight (-DAY) (failed)
+
+```{r}
+mixed_insights <- glmer(
+  Insight ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Insight (-DAY -energy) (failed)
+
+```{r}
+mixed_insights <- glmer(
+  Insight ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Insight (-DAY -energy -satisfaction -discipline) (failed)
+
+```{r}
+mixed_insights <- glmer(
+  Insight ~ SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Insight (-DAY -energy -satisfaction -discipline -patience) (converged!)
+
+```{r}
+mixed_insights <- glmer(
+ Insight ~ SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_insights)
+```
+
+### Checking the assumptions for Insight model
+
+#### Simulate residuals 
+```{r}
+simres <- simulateResiduals(fittedModel = mixed_insights, n = 1000)
+```
+
+#### Plot DHARMa residual diagnostics
+```{r}
+plot(simres)  # Residual distribution, outliers, fitted vs residuals
+```
+#### Overdispersion test 
+```{r}
+cat("\n--- Overdispersion test ---\n")
+testDispersion(simres)
+```
+#### Uniformity (model fit) test
+```{r}
+cat("\n--- Uniformity test (should be non-significant) ---\n")
+testUniformity(simres)
+```
+#### Outlier test 
+```{r}
+cat("\n--- Outlier test ---\n")
+testOutliers(simres)
+```
+#### Linearity of logit for main continuous predictors 
+```{r}
+cat("\n--- Linearity check ---\n")
+plotResiduals(simres, diaries_stages_emotions_numeric$PositiveAttitude, main = "Positive Attitude")
+plotResiduals(simres, diaries_stages_emotions_numeric$`Tolerance for ambiguity`, main = "Satisfaction")
+plotResiduals(simres, diaries_stages_emotions_numeric$Perfectionism, main = "Surprise")
+```
+
+#### Multicollinearity check
+```{r}
+cat("\n--- Multicollinearity check (VIF) ---\n")
+check_collinearity(mixed_insights)
+```
+
+#### Check for singular fit (random effects structure)
+```{r}
+cat("\n--- Random effects / singular fit check ---\n")
+check_singularity(mixed_insights)
+```
+
+### Associative thinking
+
+#### Fitting a model for Associative (failed)
+
+```{r}
+mixed_associative <- glmer(
+  Associative ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Associative - DAY (failed)
+
+```{r}
+mixed_associative <- glmer(
+  Associative ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Associative - DAY - energy (failed)
+
+```{r}
+mixed_associative <- glmer(
+  Associative ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Associative - DAY - energy - ambiguity (failed)
+
+```{r}
+mixed_associative <- glmer(
+  Associative ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Associative - DAY - energy - ambiguity -risk-taking (failed)
+
+```{r}
+mixed_associative <- glmer(
+ Associative ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    PositiveAttitude +  
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Associative - DAY - energy - ambiguity -risk-taking -surprise (converged but nothing significant)
+
+```{r}
+mixed_associative <- glmer(
+  Associative ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    PositiveAttitude +  
+    EMOTIONS_SATISFACTION + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_associative)
+```
+
+### Divergent thinking
+
+#### Fitting a model for Divergent (failed)
+
+```{r}
+mixed_divergent <- glmer(
+  Divergent ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Divergent - DAY (failed)
+
+```{r}
+mixed_divergent <- glmer(
+  Divergent ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Divergent - DAY - energy (failed)
+
+```{r}
+mixed_divergent <- glmer(
+  Divergent ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM +
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Divergent - DAY - energy - ambiguity (failed)
+
+```{r}
+mixed_divergent <- glmer(
+  Divergent ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM +  
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+#### Fitting a model for Divergent - DAY - energy - ambiguity - risk (failed)
+
+```{r}
+mixed_divergent <- glmer(
+  Divergent ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM +
+    PositiveAttitude +
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Divergent - DAY - energy - ambiguity - risk -perfectionism (converged! nothing significant)
+
+```{r}
+mixed_divergent <- glmer(
+  Divergent ~ Discipline + SKILLS_PATIENCE +
+    PositiveAttitude +
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_divergent)
+```
+
+### Convergent thinking
+
+#### Fitting a model for Convergent (failed)
+
+```{r}
+mixed_convergent <- glmer(
+  Convergent ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Convergent - DAY (failed)
+
+```{r}
+mixed_convergent <- glmer(
+  Convergent ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Convergent - DAY - tolerance for ambiguity (failed)
+
+```{r}
+mixed_convergent <- glmer(
+  Convergent ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Convergent - DAY - tolerance for ambiguity -perfectionism(failed)
+
+```{r}
+mixed_convergent <- glmer(
+  Convergent ~ Discipline + SKILLS_PATIENCE + SKILLS_ENERGY + 
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Convergent - DAY - tolerance for ambiguity -perfectionism -patience(failed)
+
+```{r}
+mixed_convergent <- glmer(
+  Convergent ~ Discipline + SKILLS_ENERGY + 
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Convergent - DAY - tolerance for ambiguity -perfectionism -patience -satisfaction (converged! significant only intercept)
+
+```{r}
+mixed_convergent <- glmer(
+  Convergent ~ Discipline + SKILLS_ENERGY + 
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_convergent)
+```
+
+### Benefit of chance
+
+#### Fitting a model for Chance (failed)
+
+```{r}
+mixed_chances <- glmer(
+  Chance ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Chance -DAY (failed)
+
+```{r}
+mixed_chances <- glmer(
+  Chance ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Chance -DAY - energy (failed)
+
+```{r}
+mixed_chances <- glmer(
+  Chance ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Chance -DAY - energy -ambiguity (converged! but nothing significant)
+
+```{r}
+mixed_chances <- glmer(
+  Chance ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_chances)
+```
+
+### Implementation
+
+#### Fitting a model for Implementation (failed)
+
+```{r}
+mixed_implementation <- glmer(
+  Implementation ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Implementation - DAY (failed)
+
+```{r}
+mixed_implementation <- glmer(
+  Implementation ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Implementation - DAY -energy (failed)
+
+```{r}
+mixed_implementation <- glmer(
+  Implementation ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Implementation - DAY -energy -ambiguity (failed)
+
+```{r}
+mixed_implementation <- glmer(
+  Implementation ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Implementation - DAY -energy -ambiguity -risk (converged!)
+
+```{r}
+mixed_implementation <- glmer(
+  Implementation ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    PositiveAttitude + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_implementation)
+```
+
+### Checking assumptions for the model with Implementation
+
+#### Simulate residuals 
+```{r}
+simres <- simulateResiduals(fittedModel = mixed_implementation, n = 1000)
+```
+
+#### Plot DHARMa residual diagnostics
+```{r}
+plot(simres)  # Residual distribution, outliers, fitted vs residuals
+```
+#### Overdispersion test 
+```{r}
+cat("\n--- Overdispersion test ---\n")
+testDispersion(simres)
+```
+#### Uniformity (model fit) test 
+```{r}
+cat("\n--- Uniformity test (should be non-significant) ---\n")
+testUniformity(simres)
+```
+#### Outlier test
+```{r}
+cat("\n--- Outlier test ---\n")
+testOutliers(simres)
+```
+
+#### Multicollinearity check
+```{r}
+cat("\n--- Multicollinearity check (VIF) ---\n")
+check_collinearity(mixed_implementation)
+```
+#### Check for singular fit (random effects structure)
+```{r}
+cat("\n--- Random effects / singular fit check ---\n")
+check_singularity(mixed_implementation)
+```
+
+### Finalization
+
+#### Fitting a model for Finalization (singular)
+
+```{r}
+mixed_finalization <- glmer(
+  Finalization ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Finalization -DAY (failed)
+
+```{r}
+mixed_finalization <- glmer(
+  Finalization ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Finalization -DAY -energy (converged!)
+
+```{r}
+mixed_finalization <- glmer(
+  Finalization ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_finalization)
+```
+
+### Checking assumptions for Finalization model
+
+#### Simulate residuals
+```{r}
+simres <- simulateResiduals(fittedModel = mixed_finalization, n = 1000)
+```
+
+#### Plot DHARMa residual diagnostics
+```{r}
+plot(simres)  # Residual distribution, outliers, fitted vs residuals
+```
+#### Overdispersion test 
+```{r}
+cat("\n--- Overdispersion test ---\n")
+testDispersion(simres)
+```
+#### Uniformity (model fit) test
+```{r}
+cat("\n--- Uniformity test (should be non-significant) ---\n")
+testUniformity(simres)
+```
+#### Outlier test
+```{r}
+cat("\n--- Outlier test ---\n")
+testOutliers(simres)
+```
+
+#### Multicollinearity check
+```{r}
+cat("\n--- Multicollinearity check (VIF) ---\n")
+check_collinearity(mixed_finalization)
+```
+#### Check for singular fit (random effects structure)
+```{r}
+cat("\n--- Random effects / singular fit check ---\n")
+check_singularity(mixed_finalization)
+```
+
+### Judgement
+
+#### Fitting a model for Judgement (singular)
+
+```{r}
+mixed_judgement <- glmer(
+  Judgement ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Judgement -DAY (singular)
+
+```{r}
+mixed_judgement <- glmer(
+  Judgement ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+#### Fitting a model for Judgement -DAY -energy (singul)
+
+```{r}
+mixed_judgement <- glmer(
+  Judgement ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+#### Fitting a model for Judgement -DAY -energy -patience (sing)
+
+```{r}
+mixed_judgement <- glmer(
+  Judgement ~ Discipline + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Judgement -DAY -energy -patience -satisf (sing)
+
+```{r}
+mixed_judgement <- glmer(
+  Judgement ~ Discipline + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+#### Fitting a model for Judgement -DAY -energy -patience -satisf -surpr (converged! but quantile deviations detected, I still use it)
+
+```{r}
+mixed_judgement <- glmer(
+  Judgement ~ Discipline + SKILLS_PERFECTIONISM + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_judgement)
+```
+
+### Checking assumptions for the model with Judgement
+
+#### Simulate residuals
+```{r}
+simres <- simulateResiduals(fittedModel = mixed_judgement, n = 1000)
+```
+
+#### Plot DHARMa residual diagnostics
+```{r}
+plot(simres)  # Residual distribution, outliers, fitted vs residuals
+```
+#### Overdispersion test
+```{r}
+cat("\n--- Overdispersion test ---\n")
+testDispersion(simres)
+```
+#### Uniformity (model fit) test
+```{r}
+cat("\n--- Uniformity test (should be non-significant) ---\n")
+testUniformity(simres)
+```
+#### Outlier test
+```{r}
+cat("\n--- Outlier test ---\n")
+testOutliers(simres)
+```
+
+#### Multicollinearity check
+```{r}
+cat("\n--- Multicollinearity check (VIF) ---\n")
+check_collinearity(mixed_judgement)
+```
+#### Check for singular fit (random effects structure)
+```{r}
+cat("\n--- Random effects / singular fit check ---\n")
+check_singularity(mixed_judgement)
+```
+
+### Taking a break
+
+#### Fitting a model for Break (failed)
+
+```{r}
+mixed_breaks <- glmer(
+  Break ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + DAY + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Break -DAY (failed)
+
+```{r}
+mixed_breaks <- glmer(
+  Break ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    SKILLS2_AMBIGUITY + PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Break -DAY -ambiguity (failed)
+
+```{r}
+mixed_breaks <- glmer(
+  Break ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    PositiveAttitude + SKILLS2_RISK + 
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Break -DAY -ambiguity -risk (failed)
+
+```{r}
+mixed_breaks <- glmer(
+  Break ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    PositiveAttitude +  
+    EMOTIONS_SATISFACTION + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Break -DAY -ambiguity -risk -satisfaction (failed)
+
+```{r}
+mixed_breaks <- glmer(
+  Break ~ Discipline + SKILLS_PATIENCE + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    PositiveAttitude + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+#### Fitting a model for Break -DAY -ambiguity -risk -satisfaction -patience (converged! nothing significant)
+
+```{r}
+mixed_breaks <- glmer(
+  Break ~ Discipline + SKILLS_PERFECTIONISM + SKILLS_ENERGY + 
+    PositiveAttitude + EMOTIONS_SURPRISE + NegativeEmotion + (1|ID),
+  data = diaries_stages_emotions_numeric,
+  family = binomial
+)
+```
+
+```{r}
+summary(mixed_breaks)
+```
